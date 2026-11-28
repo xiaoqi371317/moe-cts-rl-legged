@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>0bug 仿真驾驶台</title>
+<style>
+  :root{color-scheme:dark;font-family:system-ui,sans-serif;color:#edf5fa;background:#101924}
+  *{box-sizing:border-box} body{margin:0} main{max-width:1240px;margin:auto;padding:24px}
+  header,.bar,.stats{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+  header{justify-content:space-between;margin-bottom:14px}
+  h1{margin:0;font-size:25px} #status{font-size:14px;color:#83eed9}
+  .bar{padding:11px 14px;background:#192738;border-radius:9px;margin-bottom:10px}
+  label{font-size:14px;display:flex;align-items:center;gap:8px}
+  select,button{font:inherit;color:inherit;background:#263c53;border:1px solid #48637b;border-radius:6px;padding:6px 10px}
+  button{cursor:pointer} button:hover{background:#355972}
+  canvas{display:block;width:100%;aspect-ratio:16/9;background:#172433;border-radius:9px;outline:none}
+  canvas:focus-visible{box-shadow:0 0 0 2px #83eed9}
+  .stats{padding:12px 2px;color:#c9d9e6;font-variant-numeric:tabular-nums;font-size:14px}
+  .keys{display:flex;flex-wrap:wrap;gap:12px;color:#a9c1d4;font-size:14px;line-height:1.8}
+  kbd{display:inline-block;text-align:center;min-width:24px;padding:0 4px;border:1px solid #526a80;border-radius:4px;color:#e9f7ff}
+  kbd.on{color:#0d2025;background:#83eed9}
+</style>
+<main>
+  <header><h1>0bug 仿真驾驶台</h1><span id="status" role="status">连接中…</span></header>
+  <div class="bar">
+    <label>地形 <select id="scene"><option>平地</option><option>缓坡</option><option>粗糙坡面</option><option>上台阶</option><option>下台阶</option></select></label>
+    <label>难度 <select id="level"></select></label>
+    <button id="reset">回起点</button>
+  </div>
+  <canvas id="view" tabindex="0" aria-label="0bug 实时三维仿真画面"></canvas>
+  <div class="stats"><span id="speeds">指令 — / 实测 —</span><span id="heights">高度 —</span><span id="resets">重置 —</span></div>
+  <div class="keys"><span><kbd id="KeyW">W</kbd> 前进</span><span><kbd id="KeyS">S</kbd> 后退</span>
+    <span><kbd id="KeyA">A</kbd> 左转</span><span><kbd id="KeyD">D</kbd> 右转</span>
+    <span><kbd id="KeyF">F</kbd> 切换高度</span><span>青色箭头指向实车车头；松键归零，切出页面停止发送非零指令。</span></div>
+</main>
+<script>
+"use strict";
+const get = (id) => document.getElementById(id);
+const canvas = get("view"), ctx = canvas.getContext("2d"), sceneInput = get("scene"), levelInput = get("level");
+const keys = new Set(), relevant = new Set(["KeyW", "KeyA", "KeyS", "KeyD", "KeyF"]);
+const owner = (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`);
+const terrainCache = new Map();
+let meta, state, pending, height = 1, busy = false, enabled = false, smooth = null, drawnSerial = -1;
+const signed = (value) => `${value >= 0 ? "+" : ""}${value.toFixed(2)}`;
+const add = (first, second) => first.map((value, idx) => value + second[idx]);
+const sub = (first, second) => first.map((value, idx) => value - second[idx]);
+const mul = (vec, scale) => vec.map((value) => value * scale);
+const dot = (first, second) => first.reduce((sum, value, idx) => sum + value * second[idx], 0);
+const cross = (first, second) => [first[1]*second[2]-first[2]*second[1], first[2]*second[0]-first[0]*second[2], first[0]*second[1]-first[1]*second[0]];
+const unit = (vec) => mul(vec, 1 / (Math.hypot(...vec) || 1));
+const axisQuat = (axis, angle) => [...mul(axis, Math.sin(angle/2)), Math.cos(angle/2)];
+function compose(first, second) {
+  const left = first.slice(0,3), right = second.slice(0,3);
+  return [...add(add(mul(right, first[3]), mul(left, second[3])), cross(left,right)), first[3]*second[3]-dot(left,right)];
+}
+function rotate(quat, vector) {
+  const imaginary = quat.slice(0,3), twice = mul(cross(imaginary, vector),2);
+  return add(add(vector, mul(twice,quat[3])), cross(imaginary,twice));
+}
+function keyState() {
+  for (const code of relevant) get(code).classList.toggle("on", keys.has(code));
+}
+function stopInput() {
+  keys.clear(); keyState();
+  enabled = false;
+  send();
+}
+canvas.addEventListener("pointerdown", () => {enabled = true; canvas.focus();});
+window.addEventListener("focus", () => {enabled = !document.hidden;});
+window.addEventListener("blur", stopInput);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopInput(); else enabled = document.hasFocus();
+});
+window.addEventListener("keydown", (event) => {
+  if (!meta || !relevant.has(event.code) || event.altKey || event.ctrlKey || event.metaKey ||
+      ["SELECT","INPUT","TEXTAREA"].includes(event.target.tagName)) return;
+  event.preventDefault();
+  enabled = true;
+  keys.add(event.code);
+  if (event.code === "KeyF" && !event.repeat) height = (height + 1) % meta.heights.length;
+  keyState(); send();
+});
+window.addEventListener("keyup", (event) => {
+  if (keys.delete(event.code)) {keyState(); send();}
+});
+function selectTerrain() {
+  if (!meta) return;
+  pending = [sceneInput.selectedIndex, levelInput.selectedIndex];
+  keys.clear(); keyState();
+  canvas.focus(); enabled = true; send();
+}
+sceneInput.addEventListener("change", selectTerrain);
+levelInput.addEventListener("change", selectTerrain);
+get("reset").addEventListener("click", selectTerrain);
+async function readJSON(path, options = {}) {
+  const response = await fetch(path, {...options, signal: AbortSignal.timeout(1500)});
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
+}
+function prepareTerrain(grid, flat) {
+  const step = flat ? 5 : 2, tiles = [];
+  for (let row=0; row<grid.length-1; row+=step) {
+    const nextRow = Math.min(row+step, grid.length-1);
+    for (let col=0; col<grid[row].length-1; col+=step) {
+      const nextCol = Math.min(col+step, grid[row].length-1);
+      const shade = ((Math.floor(row / 5) + Math.floor(col / 5)) % 2) * 5;
+      const [corner, east, north, opposite] = [grid[row][col], grid[nextRow][col], grid[row][nextCol], grid[nextRow][nextCol]];
+      for (const vertices of [[corner, opposite, north], [corner, east, opposite]]) {
+        const normal = unit(cross(sub(vertices[1],vertices[0]),sub(vertices[2],vertices[0])));
+        const light = Math.round(Math.abs(dot(normal, [0.23,-0.45,0.86]))*32)+shade;
+        tiles.push({vertices, color:`rgb(${61+light},${82+light},${98+light})`});
+      }
+    }
+  }
+  return tiles;
+}
+async function send() {
+  if (!meta || busy) return;
+  busy = true;
+  const change = pending;
+  try {
+    const active = enabled && !document.hidden && document.hasFocus();
+    const drive = Number(keys.has("KeyW")) - Number(keys.has("KeyS"));
+    const turn = Number(keys.has("KeyA")) - Number(keys.has("KeyD"));
+    const snapshot = active ? await readJSON("/control", {method:"POST", headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({owner,drive,turn,height,select:change})}) : await readJSON("/state");
+    if (active && pending === change) pending = null;
+    if (!state) {
+      sceneInput.selectedIndex = snapshot.scene;
+      levelInput.selectedIndex = snapshot.level;
+    }
+    state = snapshot;
+    const terrainKey = `${state.scene}:${state.level}`;
+    if (!terrainCache.has(terrainKey)) {
+      const grid = await readJSON(`/terrain?scene=${state.scene}&level=${state.level}`);
+      terrainCache.set(terrainKey, prepareTerrain(grid, state.scene === 0));
+    }
+    get("status").textContent = `已连接 · 第 ${meta.iteration.toLocaleString()} 轮 · ${active ? "可驾驶" : "点击画面启用键盘"}`;
+    get("speeds").textContent = `车头方向：指令 ${signed(state.drive)} / 实测 ${signed(state.speed)} m/s`;
+    get("heights").textContent = `高度：目标 ${(active ? meta.heights[height] : state.height).toFixed(2)} / 实测 ${state.actualHeight.toFixed(2)} m`;
+    get("resets").textContent = `本场地重置 ${state.resets} 次`;
+  } catch (error) {
+    keys.clear(); keyState();
+    get("status").textContent = error.message === "409" ? "另一个标签页正在控制" : "连接中断，已清空按键";
+  } finally {busy = false;}
+}
+function makeProjection(center, width, heightPixels) {
+  const eye = add(center,[2.0,-2.55,1.72]), forward = unit(sub(center,eye));
+  const right = unit(cross(forward,[0,0,1])), up = cross(right,forward);
+  const focal = heightPixels * 0.99;
+  return (point) => {
+    const delta = sub(point,eye), depth = dot(delta,forward);
+    return [width/2 + focal*dot(delta,right)/depth, heightPixels/2 - focal*dot(delta,up)/depth, depth];
+  };
+}
+function draw() {
+  requestAnimationFrame(draw);
+  if (!meta || !state?.pose) return;
+  const terrain = terrainCache.get(`${state.scene}:${state.level}`);
+  if (!terrain) return;
+  const width = canvas.clientWidth, heightPixels = canvas.clientHeight, scale = Math.min(devicePixelRatio || 1, 2);
+  if (canvas.width !== Math.round(width*scale) || canvas.height !== Math.round(heightPixels*scale)) {
+    canvas.width = Math.round(width*scale); canvas.height = Math.round(heightPixels*scale);
+  }
+  ctx.setTransform(scale,0,0,scale,0,0);
+  const bg = ctx.createLinearGradient(0,0,0,heightPixels);
+  bg.addColorStop(0,"#263b4e"); bg.addColorStop(1,"#101a27");
+  ctx.fillStyle = bg; ctx.fillRect(0,0,width,heightPixels);
+  const position = sub(state.pose.slice(0,3),state.center), root = state.pose.slice(3,7);
+  if (!smooth || drawnSerial !== state.serial || Math.hypot(...sub(smooth,position)) > 2) smooth = position;
+  drawnSerial = state.serial;
+  smooth = add(mul(smooth,.85),mul(position,.15));
+  const project = makeProjection(add(smooth,[.32,0,.10]),width,heightPixels);
+  const items = [];
+  function polygon(vertices, color, line) {
+    const pixels = vertices.map(project);
+    if (pixels.some(point => point[2] < .09)) return;
+    items.push({pixels,color,line,depth:pixels.reduce((sum, point)=>sum+point[2],0)/pixels.length});
+  }
+  for (const tile of terrain) polygon(tile.vertices,tile.color,tile.color);
+  const links = {base_link:{position,quat:root}};
+  for (const joint of meta.joints) {
+    const parent = links[joint.parent], [roll,pitch,yaw] = joint.rpy;
+    const origin = compose(compose(axisQuat([0,0,1],yaw),axisQuat([0,1,0],pitch)),axisQuat([1,0,0],roll));
+    const quat = compose(compose(parent.quat, origin), axisQuat(joint.axis,state.pose[7+joint.index]));
+    links[joint.child] = {position:add(parent.position,rotate(parent.quat,joint.xyz)),quat};
+  }
+  function box(center, quat, dimensions, colors) {
+    const corners = Array.from({length:8}, (_,idx) => add(center,rotate(quat,dimensions.map((size,axis) => size/2*(idx&(1<<axis) ? 1 : -1)))));
+    [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]].forEach((face,index) =>
+      polygon(face.map(idx=>corners[idx]), colors[index%colors.length], "#172432"));
+  }
+  function beam(start, end) {
+    if (Math.hypot(...sub(end,start)) < .01) return;
+    const crosswise = mul(unit(cross(sub(end,start),[0,1,0])),.020), depth = [0,.022,0];
+    polygon([add(start,crosswise),add(end,crosswise),sub(end,crosswise),sub(start,crosswise)],"#c6d2d9","#364a5b");
+    polygon([add(add(start,crosswise),depth),add(add(end,crosswise),depth),add(end,crosswise),add(start,crosswise)],"#829bab","#364a5b");
+  }
+  box(add(position,rotate(root,[0,0,.12])),root,[.36,.34,.21],["#b98027","#ffc35e","#dba641","#bd8530"]);
+  for (const joint of meta.joints) beam(links[joint.parent].position,links[joint.child].position);
+  for (const [name, link] of Object.entries(links)) {
+    if (!name.includes("wheel")) continue;
+    const ring = side => Array.from({length:16},(_,idx) => {
+      const angle = idx*2*Math.PI/16;
+      return add(link.position,rotate(link.quat,[.088*Math.cos(angle),.088*Math.sin(angle),side*.023]));
+    });
+    const near = ring(1), far = ring(-1);
+    polygon(near,"#435268","#1a2330"); polygon(far,"#435268","#1a2330");
+    for (let idx=0; idx<near.length; idx++) {
+      const next = (idx+1)%near.length;
+      polygon([near[idx],near[next],far[next],far[idx]],idx%2 ? "#1e2936" : "#2b3645");
+    }
+  }
+  for (const item of items.sort((first,second)=>second.depth-first.depth)) {
+    ctx.beginPath(); ctx.moveTo(...item.pixels[0].slice(0,2));
+    for (const point of item.pixels.slice(1)) ctx.lineTo(point[0],point[1]);
+    ctx.closePath(); ctx.fillStyle=item.color; ctx.fill();
+    if (item.line) {ctx.lineWidth=0.7;ctx.strokeStyle=item.line;ctx.stroke();}
+  }
+  const source = project(add(position,[0,0,.34])), tip = project(add(add(position,[0,0,.34]),rotate(root,[-.46,0,0])));
+  if (source[2] > .09 && tip[2] > .09) {
+    const angle = Math.atan2(tip[1]-source[1],tip[0]-source[0]);
+    ctx.lineWidth=3; ctx.strokeStyle=ctx.fillStyle="#83eed9";
+    ctx.beginPath();ctx.moveTo(source[0],source[1]);ctx.lineTo(tip[0],tip[1]);ctx.stroke();
+    ctx.beginPath();ctx.moveTo(tip[0],tip[1]);
+    ctx.lineTo(tip[0]-12*Math.cos(angle-.48),tip[1]-12*Math.sin(angle-.48));
+    ctx.lineTo(tip[0]-12*Math.cos(angle+.48),tip[1]-12*Math.sin(angle+.48));ctx.fill();
+    ctx.font="600 14px system-ui"; ctx.fillText("车头",tip[0]+6,tip[1]-8);
+  }
+}
+async function start() {
+  try {
+    meta = await readJSON("/meta");
+    for (let idx=0; idx<meta.levels; idx++) levelInput.add(new Option(String(idx)));
+    levelInput.selectedIndex = Math.min(3,meta.levels-1);
+    enabled = document.hasFocus();
+    setInterval(send,55);
+    send(); draw();
+  } catch {get("status").textContent="等待仿真服务…"; setTimeout(start,1500);}
+}
+start();
+</script>
+</html>
