@@ -6,7 +6,7 @@
 
 交付给他人复现时，先阅读 `REPRODUCTION.md`：其中给出本次训练的完整命令、依赖和实车/URDF 正方向相反的接口约定。
 
-Fudan Isaac Gym `plane` 环境上的 `0bug` 混合地形 MoE-CTS。整个目录可单独复制到服务器，包含 URDF 和所需 STL；不依赖同级的原始仓库或现有 ONNX。环境来自 `fudan_rl_wheel_leg/plane`，网络和更新逻辑参考 `legbot_lab` 的 `WF-CTS-MOE` 分支（参考提交 `9b79442`）。
+Fudan Isaac Gym `plane` 环境上的 `0bug` 混合地形 MoE-CTS。整个目录可单独复制到服务器，包含 URDF 和所需 STL；不依赖同级的原始仓库或现有 ONNX。环境来自 `fudan_rl_wheel_leg/plane`，网络和更新逻辑参考`WF-CTS-MOE` 分支（参考提交 `9b79442`）。
 
 ## 在服务器启动
 
