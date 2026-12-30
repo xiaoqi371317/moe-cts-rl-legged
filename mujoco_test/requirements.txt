@@ -1,15 +1,5 @@
-fast_simplification==0.2.0
-flatbuffers==26.12.11
 glfw==2.11.1
-imageio-ffmpeg==0.8.2
-mujoco==4.2.0
 mujoco-core==4.2.0
-mujoco-studio==4.2.0
-mujoco-studio-wasm==4.2.0
 numpy==2.6.0
 onnxruntime==1.32.0
-packaging==26.4
-pillow==13.0.0
-protobuf==7.37.1
 PyOpenGL==4.0.0
-websockets==17.4
