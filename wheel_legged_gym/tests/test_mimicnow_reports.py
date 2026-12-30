@@ -457,6 +457,25 @@ def sample(tmp_path, seed, scores, rewards, *, mismatch=False):
     return path
 
 
+def test_wide_curve_bootstrap_preserves_paired_differences(tmp_path):
+    # Over forty checkpoints exercise wide products on the training server.
+    # Each tile has a strong common effect, but all paired gains are constant.
+    scores = np.linspace(0.4, 0.6, 141)
+    path = sample(tmp_path, 405, scores, scores * 2)
+    with np.load(path.with_suffix(".npz")) as data:
+        fields = dict(data)
+    shift = np.tile([-0.1, -0.1, 0.1, 0.1], 2)
+    fields["score"] += shift
+    fields["tracking"] += shift[:, None]
+    fields["reward_per_s"] -= shift
+    np.savez_compressed(path.with_suffix(".npz"), **fields)
+    result = compare([path], draws=512)
+    for value, row in zip(scores, result["controllers"]):
+        delta = value - scores[0]
+        np.testing.assert_allclose(row["score"]["paired_95"], delta, atol=1e-10)
+        np.testing.assert_allclose(row["reward_per_s"]["paired_95"], 2 * delta, atol=1e-10)
+
+
 def test_training_repeat_panel_preserves_missing_thresholds():
     from tools.repeats_mimicnow import METHODS, panel
 

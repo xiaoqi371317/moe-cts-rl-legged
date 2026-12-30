@@ -1,6 +1,9 @@
 """Record paired MuJoCo runs with actual simulated poses and telemetry."""
 
+import argparse
 import csv
+import hashlib
+import json
 import subprocess
 from functools import lru_cache
 from pathlib import Path
@@ -8,7 +11,7 @@ from pathlib import Path
 import imageio_ffmpeg as ffmpeg
 from PIL import Image, ImageDraw, ImageFont
 
-from run import ROOT, Robot, demo, mj, np
+from run import MODELS, ROOT, Robot, demo, drive, mj, np
 
 
 @lru_cache(None)
@@ -22,16 +25,32 @@ def font(n):
     raise RuntimeError("Install a Chinese font to render the video.")
 
 
-def record():
-    left = Robot("original")
-    right = Robot("best")
+def title_for(name):
+    meta = ROOT / "weights/manifest.json"
+    if meta.exists():
+        row = json.loads(meta.read_text()).get(name, {})
+        filename = ROOT / "weights" / (MODELS[name] + ".onnx")
+        if row.get("onnx_sha256") == hashlib.sha256(filename.read_bytes()).hexdigest():
+            minutes, seconds = divmod(round(row["seconds"]), 60)
+            method = "MoE-CTS" if name == "original" else "MimicNow + 配对校正"
+            return f"{method}    /    {row['iteration']:,} 轮    /    {minutes} 分 {seconds:02d} 秒"
+    return MODELS[name]
+
+
+def record(track, model):
+    left = Robot("original", track)
+    right = Robot(model, track)
+    labels = [title_for("original"), title_for(model)]
+    course = track != "flat"
+    terrain = {"flat": "平地", "stairs": "台阶", "ramp": "坡道"}[track]
     # Reuse the same physics model for the two independent states.
     right.m = left.m
     right.d = mj.MjData(right.m)
     right.reset()
     bots = [left, right]
     colors = ["#ffb65e", "#45e3c3"]
-    out = ROOT / "comparison.mp4"
+    suffix = ("_" + track if course else "") + ("_" + model if model != "best" else "")
+    out = ROOT / ("comparison" + suffix + ".mp4")
     args = [
         ffmpeg.get_ffmpeg_exe(),
         "-loglevel",
@@ -67,24 +86,26 @@ def record():
     with (
         mj.Renderer(left.m, 480, 800) as renderer,
         subprocess.Popen(args, stdin=subprocess.PIPE) as encoder,
-        (ROOT / "comparison.csv").open("w", newline="") as f,
+        out.with_suffix(".csv").open("w", newline="") as f,
     ):
         writer = csv.writer(f)
         writer.writerow(
             ["test", "seconds", "cmd_v", "cmd_yaw", "cmd_h"]
             + [
                 side + "_" + k
-                for side in ("original", "best")
+                for side in ("original", model)
                 for k in ("v", "yaw", "h", "upright")
             ]
         )
-        for idx, length in enumerate((1200, 400)):
+        for idx, length in enumerate((1400,) if course else (1200, 400)):
             for b in bots:
                 b.reset()
             traces = []
             travel = np.zeros(2)
             for i in range(length):
                 cmd = demo(i / 100) if idx == 0 else (0.6 if i >= 100 else 0, 0, 0.16)
+                if course:
+                    cmd = drive(i / 100)
                 states = [b.step(cmd) for b in bots]
                 travel += np.abs([s[0] for s in states]) * 0.01
                 writer.writerow([idx + 1, (i + 1) / 100, *cmd, *states[0], *states[1]])
@@ -97,11 +118,13 @@ def record():
                 def label(x, y, s, n=24, color="white", draw=draw):
                     draw.text((x, y), s, font=font(n), fill=color)
 
-                label(32, 16, "0bug   /   MuJoCo 平地闭环对比", 31)
+                label(32, 16, "0bug   /   MuJoCo " + terrain + "闭环对比", 31)
                 label(
                     940,
                     22,
-                    (
+                    ("10% 坡道" if track == "ramp" else "四级台阶   /   每级 2.5 cm")
+                    if course
+                    else (
                         "01   变速、转向、调高与倒车"
                         if idx == 0
                         else "02   复位后以 0.6 m/s 起步"
@@ -120,10 +143,7 @@ def record():
                     label(
                         x + 37,
                         104,
-                        [
-                            "MoE-CTS    /    15,000 轮    /    208 分 56 秒",
-                            "MimicNow + 配对校正    /    8,600 轮    /    26 分 11 秒",
-                        ][j],
+                        labels[j],
                         24,
                         colors[j],
                     )
@@ -165,7 +185,7 @@ def record():
                         draw.line(pts, fill=col, width=3)
                         xx, yy = pts[-1]
                         draw.ellipse((xx - 4, yy - 4, xx + 4, yy + 4), fill=col)
-                if i == 319 and not idx:
+                if i == 319 and not idx and not suffix:
                     image.save(ROOT / "preview.png")
                 encoder.stdin.write(image.tobytes())
         encoder.stdin.close()
@@ -175,4 +195,10 @@ def record():
 
 
 if __name__ == "__main__":
-    record()
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--track", choices=("flat", "ramp", "stairs"), default="flat")
+    p.add_argument(
+        "--model", choices=[key for key in MODELS if key != "original"], default="best"
+    )
+    args = p.parse_args()
+    record(args.track, args.model)

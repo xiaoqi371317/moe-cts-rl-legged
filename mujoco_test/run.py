@@ -11,6 +11,7 @@ import onnxruntime as ort
 ROOT = Path(__file__).resolve().parent
 MODELS = {
     "best": "mimicnow_best",
+    "early": "mimicnow_early",
     "fast": "mimicnow_fast",
     "terrain": "mimicnow_terrain",
     "original": "model_15000",
@@ -35,9 +36,61 @@ def demo(t):
             return (v, w, h)
 
 
+def make_model(track):
+    """A 2.4 m wide course along the physical front (-X)."""
+    spec = mj.MjSpec.from_file(str(ROOT / "robot.xml"))
+
+    def slab(x0, x1, z0, z1):
+        # Specify the top edge, then offset the box centre along its normal.
+        a = np.arctan2(z1 - z0, x1 - x0)
+        half = 0.10
+        spec.worldbody.add_geom(
+            type=mj.mjtGeom.mjGEOM_BOX,
+            size=[np.hypot(x1 - x0, z1 - z0) / 2, 1.2, half],
+            pos=[
+                -(x0 + x1) / 2 - half * np.sin(a),
+                0,
+                (z0 + z1) / 2 - half * np.cos(a),
+            ],
+            quat=[np.cos(a / 2), 0, np.sin(a / 2), 0],
+            contype=1,
+            conaffinity=2,
+            friction=[0.9, 0.005, 0.0001],
+            rgba=[0.35 + z1, 0.46 + z0, 0.56, 1],
+        )
+
+    if track == "ramp":
+        slab(1, 2.6, 0, 0.16)
+        slab(2.6, 3.8, 0.16, 0.16)
+        slab(3.8, 5.4, 0.16, 0)
+    elif track == "stairs":
+        for i, h in enumerate([1, 2, 3, 4, 4, 4, 4, 3, 2, 1]):
+            slab(1 + 0.44 * i, 1 + 0.44 * (i + 1), h * 0.025, h * 0.025)
+    return spec.compile()
+
+
+def drive(t):
+    return (0.60 if 1 <= t < 12 else 0.0, 0.0, 0.16)
+
+
 class Robot:
-    def __init__(self, model):
-        self.m = mj.MjModel.from_xml_path(str(ROOT / "robot.xml"))
+    def __init__(self, model, track="flat"):
+        self.track = track
+        self.m = make_model(track)
+        order = [self.m.joint(j).name for j in range(1, self.m.njnt)]
+        if (
+            order
+            != [
+                "lf0_Joint",
+                "lf1_Joint",
+                "l_wheel_Joint",
+                "rf0_Joint",
+                "rf1_Joint",
+                "r_wheel_Joint",
+            ]
+            or [self.m.actuator(i).name for i in range(self.m.nu)] != order
+        ):
+            raise ValueError("Unexpected 0bug joint or motor order")
         self.d = mj.MjData(self.m)
         opt = ort.SessionOptions()
         opt.intra_op_num_threads = 1
@@ -63,8 +116,17 @@ class Robot:
 
     def state(self):
         R = self.rot()
+        # Report height over the top surface under the base origin.
+        x = -self.d.qpos[0]
+        z = 0.0
+        if abs(self.d.qpos[1]) <= 1.2 and 1 <= x < 5.4:
+            if self.track == "ramp":
+                z = min(0.16, 0.1 * (x - 1), 0.1 * (5.4 - x))
+            elif self.track == "stairs":
+                idx = int((x - 1) / 0.44)
+                z = min(idx + 1, 4, 10 - idx) * 0.025
         return np.array(
-            [-self.d.qvel[:3] @ R[:, 0], self.d.qvel[5], self.d.qpos[2], R[2, 2]]
+            [-self.d.qvel[:3] @ R[:, 0], self.d.qvel[5], self.d.qpos[2] - z, R[2, 2]]
         )
 
     def step(self, cmd):
@@ -105,12 +167,31 @@ class Robot:
         return self.state()
 
 
-def check(name):
-    bot = Robot(name)
+def check(name, track="flat"):
+    bot = Robot(name, track)
     rows = []
-    for i in range(1200):
-        rows.append(bot.step(demo(i / 100)))
+    for i in range(1200 if track == "flat" else 1400):
+        rows.append(bot.step((demo if track == "flat" else drive)(i / 100)))
     a = np.array(rows)
+    if track != "flat":
+        passed = (
+            np.isfinite(a).all()
+            and a[:, 3].min() > 0.5
+            and -bot.d.qpos[0] > 5.4
+            and abs(bot.d.qpos[1]) < 0.9
+        )
+        print(
+            name,
+            track,
+            "forward m",
+            round(-bot.d.qpos[0], 3),
+            "lateral m",
+            round(bot.d.qpos[1], 3),
+            "min upright",
+            round(a[:, 3].min(), 3),
+            "PASS" if passed else "Threshold missed",
+        )
+        return passed
     means = [a[i - 65 : i].mean(0) for i in (100, 400, 600, 800, 1000, 1200)]
     print(name, "min upright", round(a[:, 3].min(), 3), "mean v, yaw, height, upright")
     print(np.round(means, 3))
@@ -126,10 +207,10 @@ def check(name):
     return passed
 
 
-def play(name, auto, seconds=0):
+def play(name, auto, seconds=0, track="flat"):
     import mujoco.viewer
 
-    bot = Robot(name)
+    bot = Robot(name, track)
     cmd = np.array([0.0, 0.0, 0.16])
     keys = []
     print("W/S speed, A/D yaw, F height, X stop, R reset, M demo, P pause", flush=True)
@@ -171,7 +252,10 @@ def play(name, auto, seconds=0):
                 print("demo", auto, "pause", paused, "commands", cmd, flush=True)
             if not paused:
                 if auto:
-                    cmd[:] = demo(tick / 100)
+                    if track != "flat" and tick >= 1400:
+                        bot.reset()
+                        tick = 0
+                    cmd[:] = (demo if track == "flat" else drive)(tick / 100)
                 bot.step(cmd)
                 tick += 1
             with window.lock():
@@ -206,6 +290,7 @@ def play(name, auto, seconds=0):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--model", choices=MODELS, default="best")
+    p.add_argument("--track", choices=("flat", "ramp", "stairs"), default="flat")
     p.add_argument("--demo", action="store_true")
     p.add_argument(
         "--seconds", type=float, default=0, help="Close viewer after this many seconds"
@@ -214,6 +299,8 @@ if __name__ == "__main__":
     p.add_argument("--all", action="store_true")
     args = p.parse_args()
     if args.check or args.all:
-        status = {k: check(k) for k in (MODELS if args.all else [args.model])}
+        status = {
+            k: check(k, args.track) for k in (MODELS if args.all else [args.model])
+        }
         raise SystemExit(int(not all(status.values())))
-    play(args.model, args.demo, args.seconds)
+    play(args.model, args.demo, args.seconds, args.track)

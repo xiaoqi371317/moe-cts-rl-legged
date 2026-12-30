@@ -227,7 +227,9 @@ def compare(paths, draws=5000, seed=10, consecutive=3, timing=None, *, cts_refer
         multiplicity = rng.multinomial(k, np.full(k, 1.0 / k), size=draws)
         total += values.sum(0)
         n += int(counts.sum())
-        batch = (multiplicity @ values.reshape(k, -1)).reshape(resample.shape)
+        # A direct contraction avoids platform-specific errors from BLAS on
+        # wide, mixed integer/float matrices. Keep tile order explicit.
+        batch = np.einsum("dt,tcm->dcm", multiplicity.astype(np.float64), values, optimize=False)
         weights = multiplicity @ counts
         resample += batch
         sample_n += weights
