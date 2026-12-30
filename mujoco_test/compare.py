@@ -138,7 +138,14 @@ def record(track, model):
                     x = 800 * j
                     image.paste(Image.fromarray(renderer.render()), (x, 76))
                     draw.rounded_rectangle(
-                        (x + 20, 93, x + 630, 150), radius=9, fill="#142337"
+                        (
+                            x + 20,
+                            93,
+                            x + 55 + draw.textlength(labels[j], font=font(24)),
+                            150,
+                        ),
+                        radius=9,
+                        fill="#142337",
                     )
                     label(
                         x + 37,
