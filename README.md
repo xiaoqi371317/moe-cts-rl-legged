@@ -1,5 +1,29 @@
 # moectswheel
 
+## 0bug 快速训练
+
+本地仿真见 [MuJoCo 推理与键盘控制](mujoco_test/README.md)。训练与评测使用 Isaac Gym，本地回放只需 CPU 和 ONNX Runtime。
+
+新增 [MimicNow 世界模型训练](MIMICNOW.md)，可独立从零训练、断点续训、评测和导出。下方命令使用世界模型、起步校准和配对 PhysX 校正。原版 MoE-CTS 入口和仓库自带的 5 万轮权重均保留。
+
+登录本次训练服务器后，运行以下命令。每次训练用一个新目录。其他服务器的安装方法见[环境说明](MIMICNOW.md#运行环境)。
+
+```bash
+cd /mnt/workspace/0bug_mimicnow_1229
+source env.sh
+cd src
+python -u -m wheel_legged_gym.scripts.train_mimicnow \
+  @configs/mimicnow/fast.txt --run-dir logs/mimicnow/fast_seed1
+```
+
+将 `fast.txt` 换为 `best.txt` 可用当前推荐模型的完整训练参数，`terrain.txt` 加强坡面和台阶练习，`world.txt` 只做世界模型训练和起步校准。也可以用[一条命令完成训练、计时和评测](MIMICNOW.md#一次完成训练计时与全曲线评测)。
+
+本分支提供源代码和配方。新训练的权重及试验记录在本地单独保存。文档中的 `results/` 指实验输出示例，克隆后可用自己的权重路径替换。训练完成后使用 `--run-dir` 目录中的 `final.pt`，或选择其中的 `policy_N.pt`。
+
+新模型的正向指令对应车头 `base_link -X`，可直接交给本文的网页驾驶台。新模型使用 `scripts.export_mimicnow_onnx` 导出。下文中关于教师、学生和原训练命令的说明仅适用于原版。
+
+## 原版 MoE-CTS
+
 ![0bug 的 base_link 正 X 方向，含俯视和斜视](base_link_x_direction.png)
 
 当前训练入口以车头方向（`base_link -X`）为正速度。随仓库提供的旧权重以 `base_link +X` 为正速度，实车前进时应给旧策略负的纵向速度指令。
@@ -47,11 +71,12 @@ ONNX 输入为 `obs` 和 `obs_history`，输出 `actions`；导出产物不含 t
 
 ## 网页驾驶台
 
-从本机运行以下命令，在同一条 SSH 会话里运行服务和建立隧道，再访问 `http://127.0.0.1:18765/`。将主机、项目路径和检查点替换成自己的；关闭 SSH 会话即可退出驾驶台。
+从本机运行以下命令，在同一条 SSH 会话里运行服务和建立隧道，再访问 `http://127.0.0.1:18765/`。关闭 SSH 会话即可退出驾驶台。
 
 ```bash
-ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:127.0.0.1:18765 root@10.1.41.17 \
-  'cd /mnt/workspace/rlgym && export PATH="$PWD/.conda/bin:$PATH" LD_LIBRARY_PATH="$PWD/.conda/lib:${LD_LIBRARY_PATH:-}" PYTHONDONTWRITEBYTECODE=1 && exec python -u -m wheel_legged_gym.scripts.web_teleop logs/wheel_legged_moe_cts/Nov27_12-42-52_0bug_8expert/model_50000.pt'
+ssh -p 22 -t -o ExitOnForwardFailure=yes -L 127.0.0.1:18765:127.0.0.1:18765 user@server 'cd /mnt/workspace/0bug_mimicnow_1229 && source env.sh && cd src && exec python -u -m wheel_legged_gym.scripts.web_teleop results/weights/mimicnow_best.pt'
 ```
+
+要查看本次原版 15,000 轮模型，将命令末尾的 `results/weights/mimicnow_best.pt` 换为 `results/weights/model_15000.pt --current-cts`。如需查看随仓库提供的旧模型，换为 `model_50000.pt`，省略方向标志。
 
 点击画面后，`W/S` 前进/后退，`A/D` 左/右转，`F` 在 0.12 / 0.16 / 0.20 米目标高度之间循环。向前按实车车头定义，映射到策略的机身 `−X`；高度指令不是跳跃。支持切换五类地形及难度 0–9，切换后从新地形的起点开始。页面用简化三维模型显示实时仿真，服务仅监听回环地址，不控制实车。

@@ -16,6 +16,7 @@ import torch
 
 import wheel_legged_gym.envs
 from wheel_legged_gym import WHEEL_LEGGED_GYM_ROOT_DIR
+from wheel_legged_gym.mimicnow.policy import FORMAT, from_checkpoint
 from wheel_legged_gym.rsl_rl.modules.actor_critic_moe_cts import ActorCriticMoECTS
 from wheel_legged_gym.utils import task_registry
 
@@ -45,7 +46,7 @@ def model_geometry(names):
 
 
 class Teleop:
-    def __init__(self, checkpoint_path, device):
+    def __init__(self, checkpoint_path, device, current_cts=False):
         task = "wheel_legged_moe_cts"
         cfg, _ = task_registry.get_cfgs(task)
         cfg.env.num_envs = cfg.terrain.num_cols
@@ -54,6 +55,7 @@ class Teleop:
         cfg.commands.curriculum = False
         cfg.commands.heading_command = False
         cfg.domain_rand.push_robots = False
+        cfg.quiet_armature = True
         args = SimpleNamespace(num_envs=cfg.env.num_envs, seed=42, physics_engine=gymapi.SIM_PHYSX,
             use_gpu=True, use_gpu_pipeline=True, subscenes=0, num_threads=0,
             sim_device=device, headless=True)
@@ -68,12 +70,19 @@ class Teleop:
         self.cols = env.terrain_types[self.ids].cpu().tolist()
         self.meta = {"levels": cfg.terrain.num_rows, "heights": HEIGHTS, "joints": model_geometry(env.dof_names)}
         self.terrains = {}
-        checkpoint = torch.load(checkpoint_path, map_location=env.device, weights_only=True)
-        if checkpoint.get("format") != "moectswheel-cts-v1":
-            raise ValueError("Expected a MoE-CTS checkpoint")
-        self.meta["iteration"] = checkpoint["iter"]
-        self.policy = ActorCriticMoECTS(**checkpoint["model_cfg"]).to(env.device).eval()
-        self.policy.load_state_dict(checkpoint["model_state_dict"])
+        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=True)
+        if checkpoint.get("format") == FORMAT:
+            self.policy, self.meta["iteration"] = from_checkpoint(checkpoint, env.device)
+            self.forward_sign = 1.  # +command means -X on the 0bug.
+            cfg.commands.lin_vel_x_sign = -1.
+        elif checkpoint.get("format") == "moectswheel-cts-v1":
+            self.meta["iteration"] = checkpoint["iter"]
+            self.policy = ActorCriticMoECTS(**checkpoint["model_cfg"]).to(env.device).eval()
+            self.policy.load_state_dict(checkpoint["model_state_dict"])
+            self.forward_sign = 1. if current_cts else -1.  # Bundled model_50000.pt uses +X.
+            cfg.commands.lin_vel_x_sign = -self.forward_sign
+        else:
+            raise ValueError("Expected a MoE-CTS or 0bug MimicNow checkpoint")
         self.ids_tensor = torch.as_tensor(self.ids, device=env.device)
         self.neutral = torch.zeros((env.num_envs, env.num_actions), device=env.device)
         self.heading = torch.tensor([0., 0., 1., 0.], device=env.device)
@@ -126,10 +135,24 @@ class Teleop:
         patch -= mesh.env_origins[level, self.cols[scene]]
         with self.lock:
             self.terrains[(scene, level)] = json.dumps(patch.astype(float).round(4).tolist(), separators=(",", ":")).encode()
-        env.reset_idx(self.ids_tensor[scene:scene+1])
-        env.action_fifo[env_id] = 0
-        self.obs, _, _, _, _, self.history = env.step(self.neutral)
+        # Revisiting a tile must not import its last speed/turn request into
+        # the new five-frame starting history.
+        for key, value in (("lin_vel_x", 0.), ("ang_vel_yaw", 0.), ("height", HEIGHTS[1])):
+            env.command_ranges[key][env_id] = value
+        self.restart_selected()
         self.publish(0, 0, HEIGHTS[1])
+
+    def restart_selected(self):
+        # dof_vel is a finite difference after the first substep. Clear the
+        # simulator velocities too, and never carry history from the previous tile.
+        env = self.env
+        env_id = self.ids[self.scene]
+        env.dof_state.view(env.num_envs, env.num_actions, 2)[env_id, :, 1] = 0.
+        env.actions[env_id] = 0.
+        env.action_fifo[env_id] = 0.
+        env.reset_idx(self.ids_tensor[self.scene:self.scene+1])
+        self.obs, _, _, _, _, self.history = env.step(self.neutral)
+        self.history[env_id] = self.obs[env_id].repeat(env.obs_history_length)
 
     def publish(self, drive, turn, height):
         env = self.env
@@ -190,22 +213,23 @@ class Teleop:
                 continue
             speed, yaw, height = drive * .75, turn * .85, HEIGHTS[height_index]
             env_id = self.ids[self.scene]
-            for key, value in (("lin_vel_x", -speed), ("ang_vel_yaw", yaw), ("height", height)):
+            policy_speed = self.forward_sign * speed
+            for key, value in (("lin_vel_x", policy_speed), ("ang_vel_yaw", yaw), ("height", height)):
                 env.command_ranges[key][env_id] = value
-            env.commands[env_id, :3] = env.commands.new_tensor([-speed, yaw, height])
+            env.commands[env_id, :3] = env.commands.new_tensor([policy_speed, yaw, height])
             self.obs[env_id, COMMAND_OBS] = env.commands[env_id, :3] * env.commands_scale
+            self.history[env_id, -19:-16] = self.obs[env_id, COMMAND_OBS]
             self.obs, _, _, done, _, self.history = env.step(self.policy(self.obs, self.history))
             frame_no += 1
+            if done[env_id].item():
+                self.restart_selected()
+                self.resets += 1
             if frame_no % 4 == 0:
                 inside = (env.root_states[env_id, :2] - env.env_origins[env_id, :2]).abs().max().item() < 3.75
                 if not inside:
-                    env.reset_idx(self.ids_tensor[self.scene:self.scene+1])
-                    env.action_fifo[env_id] = 0
-                    self.obs, _, _, _, _, self.history = env.step(self.neutral)
+                    self.restart_selected()
                     self.resets += 1
                 self.publish(speed, yaw, height)
-            if done[env_id].item():
-                self.resets += 1
             next_tick = max(next_tick + env.dt, now)
             stop.wait(max(0, next_tick - time.monotonic()))
 
@@ -283,11 +307,12 @@ def main():
     parser.add_argument("checkpoint", type=Path)
     parser.add_argument("--port", type=int, default=18765)
     parser.add_argument("--device", default="cuda:0")
+    parser.add_argument("--current-cts", action="store_true", help="For CTS trained with forward along -X")
     args = parser.parse_args()
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGHUP, lambda *_: stop.set())
-    sim = Teleop(args.checkpoint, args.device)
+    sim = Teleop(args.checkpoint, args.device, current_cts=args.current_cts)
     with ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(sim, args.port)) as server:
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()

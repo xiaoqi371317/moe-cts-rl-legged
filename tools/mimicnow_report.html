@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>0bug 轮腿机器人训练对比</title>
+<style>
+:root { --bg:#f2f5f6; --panel:#fff; --ink:#142233; --soft:#596a79; --edge:#dce3e7; --accent:#087564; --old:#985104; --navy:#0e1b2a; --mint:#43e0c7; }
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.6 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif; font-variant-numeric:tabular-nums }
+main { max-width:1480px; padding:26px clamp(16px,4vw,58px); margin:auto }
+header,.line,nav { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap }
+header { padding-bottom:16px }
+h1,h2,p { margin:0 }
+h1 { font-size:clamp(23px,2vw,33px); letter-spacing:-.03em }
+h1 b { padding-right:16px; color:var(--accent) }
+h2 { font-size:21px }
+small, .muted, footer { color:var(--soft); font-size:13px }
+section { display:grid; gap:20px; margin-bottom:20px }
+#top { grid-template-columns:minmax(0,1fr) minmax(295px,29%) }
+#numbers { grid-template-columns:minmax(0,1fr) minmax(0,1fr) }
+article, aside { background:var(--panel); border:1px solid var(--edge); border-radius:15px; overflow:hidden; min-width:0 }
+article { padding:22px 24px }
+button { padding:7px 12px; font:inherit; color:var(--soft); border:0; background:transparent; cursor:pointer; border-radius:8px; font-size:14px }
+button:hover { color:var(--ink); background:var(--bg) }
+button[aria-pressed=true] { background:#dff5ee; color:#056756; font-weight:600 }
+button:focus-visible,input:focus-visible { outline:3px solid #2382ce; outline-offset:2px }
+#movie { padding:0; display:flex; flex-direction:column; align-self:start }
+video { width:100%; aspect-ratio:16/9; background:var(--navy); display:block }
+nav { justify-content:flex-start; gap:4px }
+#programs { padding:8px 14px }
+#programs:empty { display:none }
+#programs .muted { margin-left:auto }
+#curves:not(:empty) { margin:10px 0 2px }
+#scenes { padding:11px 15px; gap:5px }
+#scenes .muted { margin-right:auto }
+#sceneNote { color:var(--soft); font-size:13px; margin:0 18px 13px; border-top:1px solid var(--edge); padding-top:10px }
+#sceneNote:empty,#models:empty { display:none }
+#telemetry { margin:0 18px 14px; border-top:1px solid var(--edge); padding-top:10px }
+#telemetry nav { gap:3px }
+#telemetry button { font-size:13px; padding:5px 9px }
+#telemetry summary { font-weight:600 }
+#telemetry[open] summary { margin-bottom:10px }
+#trace { width:100%;display:block;cursor:crosshair;touch-action:pan-y }
+#reading { display:flex;flex-wrap:wrap;gap:4px 16px; font-size:14px; margin-top:10px }
+#reading b { font-weight:600 }
+#targetValue { color:var(--soft);border-bottom:2px dashed var(--soft) }
+#leftValue { color:var(--old);border-bottom:2px solid var(--old) }
+#rightValue { color:var(--accent);border-bottom:2px solid var(--accent) }
+#tracePlay { gap:6px; margin-top:7px }
+#telemetry .hint { font-size:12px; color:var(--soft); margin-top:7px }
+@media (max-width:560px) {
+ #telemetry {margin:0 10px 12px} #telemetry button {padding:5px 6px}
+ #reading {font-size:13px;gap:5px 10px} #tickInfo {flex-basis:100%}
+}
+#models { margin-top:10px; gap:4px }
+#models button { font-size:13px; padding:5px 10px }
+aside { padding:clamp(18px,2.4vw,36px); background:var(--navy); color:#f6fafb; display:flex; flex-direction:column; justify-content:center; gap:22px }
+aside h2 { color:#b6c5d2; font-size:15px; font-weight:500 }
+aside strong { font-size:clamp(28px,3vw,46px); color:var(--mint); font-weight:650; line-height:1.4; letter-spacing:-.03em }
+aside .line { margin-top:9px; gap:6px; color:#d0dce7; font-size:14px }
+aside .line b { font-size:17px; color:#fff; font-weight:600 }
+aside p { font-size:14px; color:#bfcbd8; line-height:1.8 }
+aside .rule { height:1px; background:#2c4157 }
+.legend { display:flex; gap:20px; font-size:13px; margin-top:12px; flex-wrap:wrap; align-items:center }
+.legend span::before { content:""; display:inline-block; margin:0 8px 3px 0; width:22px; border-top:3px solid var(--accent) }
+#legend::before { border-top:2px dashed var(--old) }
+#zoom { margin-left:auto; border:1px solid var(--edge); font-size:12px; padding:4px 10px }
+#times { border-top:1px solid var(--edge); margin-top:16px; padding-top:14px }
+#times .line { margin:6px 0; gap:3px 12px; font-size:14px }
+#times b { color:var(--accent) }
+#trainingSeeds,#oldSeeds,#ablation { border-top:1px solid var(--edge); padding-top:12px; margin-top:12px }
+#trainingSeeds th:nth-child(2),#oldSeeds th:nth-child(3) { color:var(--soft) }
+#oldSeeds td:nth-child(3) { font-weight:400 }
+#oldSeeds th:last-child { color:var(--accent) }
+.slider { display:block; width:100%; accent-color:var(--accent); cursor:pointer; margin:0 }
+#chart { display:block; width:100%; cursor:crosshair; touch-action:pan-y; margin:8px 0 4px }
+#point { margin-top:15px; font-weight:600; font-size:15px }
+.data { display:flex; flex-wrap:wrap; gap:5px 20px; margin:7px 0 11px; font-size:14px }
+.data b { font-size:19px; margin-left:6px }
+#tasks { margin:12px 0 8px; gap:2px }
+#tasks button { padding:6px 10px }
+table { width:100%; border-collapse:collapse; text-align:right; margin:9px 0 13px; font-size:14px; white-space:nowrap }
+td,th { padding:8px 2px; border-bottom:1px solid var(--edge) }
+th { font-weight:500; color:var(--soft); font-size:13px }
+th:first-child,td:first-child { text-align:left }
+th:nth-child(3),.pos { color:var(--accent) }
+th:nth-child(2),.neg { color:var(--old) }
+td:nth-child(3) { font-weight:650 }
+#conditions { min-height:21px }
+summary { cursor:pointer; color:var(--accent); font-size:14px; font-weight:600 }
+#additional { margin:10px 0 13px }
+#history { display:block; width:100%; border-radius:15px; margin:0 0 20px }
+footer { padding:0 0 12px; max-width:1080px; line-height:1.9 }
+@media(max-width:1060px) {
+ #top,#numbers { grid-template-columns:1fr }
+ aside { display:grid; grid-template-columns:1fr 1fr; gap:6px 30px }
+ aside p { grid-column:1 / -1 } aside .rule { display:none }
+ #scenes .muted { display:none } #scenes { justify-content:center }
+}
+@media(max-width:620px) {
+ main { padding:14px 10px } section { gap:12px; margin-bottom:12px }
+ aside { display:flex; gap:10px } article { padding:16px 12px } button,#tasks button { padding:5px 7px; font-size:13px }
+ #scenes { padding:10px 5px } header { gap:5px } .data { gap:4px 14px }
+ td,th { font-size:12px; padding:7px 1px } .interval { display:none } .legend { gap:4px 10px }
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1><b>0bug</b>轮腿机器人训练对比</h1>
+  <span class="muted" id="machine"></span>
+</header>
+<section id="top">
+  <article id="movie">
+    <nav id="programs" aria-label="切换录像"></nav>
+    <video id="clip" controls playsinline preload="metadata" aria-label="同场景配对仿真录像"></video>
+    <nav id="scenes" aria-label="跳到指定场景"><span class="muted">跳转场景</span></nav>
+    <p id="sceneNote"></p>
+    <details id="telemetry" hidden>
+      <summary>逐帧对比车速、偏航、高度和倾角</summary>
+      <div class="line"><nav id="channels" aria-label="选择录像对应的物理量"></nav>
+        <button type="button" id="scope" aria-pressed="false">放大到 2 秒</button>
+      </div>
+      <div id="reading"><b id="tickInfo"></b><span id="targetValue"></span><span id="leftValue"></span><span id="rightValue"></span></div>
+      <svg id="trace" role="img" aria-label="当前片段中的指令和两台车的实测曲线"></svg>
+      <input class="slider" id="frame" min="0" step="1" type="range" aria-label="逐帧定位当前片段">
+      <div class="line" id="tracePlay">
+        <nav aria-label="逐帧查看"><button type="button" id="back">上一帧</button><button type="button" id="playPause">播放</button><button type="button" id="next">下一帧</button></nav>
+        <nav id="rates" aria-label="播放速度"></nav>
+      </div>
+      <p class="hint">点曲线或拖动滑块可暂停定位。曲线显示 100 Hz 原始值，游标对齐视频每秒 25 帧的采样时刻。画面上的数值经过平滑处理，累计分始终使用原始记录。</p>
+    </details>
+  </article>
+  <aside>
+    <div><h2 id="label"></h2><strong id="when"></strong><div id="multiple"></div></div>
+    <div class="rule"></div>
+    <div><h2>视频中的模型</h2>
+      <div class="line"><span id="oldName"></span><b id="oldTime"></b></div>
+      <div class="line"><span id="newName"></span><b id="newTime"></b></div>
+    </div>
+    <p id="criteria"></p>
+  </aside>
+</section>
+<section id="numbers">
+  <article>
+    <div class="line"><h2>训练过程</h2><nav id="metrics" aria-label="查看指标"></nav></div>
+    <nav id="curves" aria-label="切换训练曲线和评测样本"></nav>
+    <div class="legend"><span>新版存档</span><span id="legend"></span><button id="zoom" type="button" aria-pressed="false" hidden>放大校正阶段</button></div>
+    <svg id="chart" role="img" aria-label="新版训练用时和评分"></svg>
+    <input type="range" id="cursor" min="0" step="1" aria-label="选择训练存档" class="slider">
+    <div class="line"><div id="point"></div><button id="showVideoPoint" type="button" hidden>定位录像权重</button></div>
+    <div class="data"><span>跟踪分<b id="score"></b></span><span>每秒奖励<b id="reward"></b></span><span>成功率<b id="success"></b></span></div>
+    <p class="muted" id="hint"></p>
+    <div id="times">
+      <p class="muted" id="devCount"></p>
+      <div class="line"><span>两项均值首次超过</span><b id="single"></b></div>
+      <div class="line"><span>两项均值持续超过</span><b id="sustained"></b></div>
+      <div class="line"><span>逐项区间下限持续高于零</span><b id="interval"></b></div>
+      <div class="line"><span>全曲线置信带下限持续高于零</span><b id="simultaneous"></b></div>
+      <p class="muted" id="resolution"></p>
+    </div>
+    <details id="trainingSeeds" hidden>
+      <summary id="repHeadline"></summary>
+      <table>
+        <thead><tr><th>训练种子</th><th>首次</th><th>持续</th><th>确认</th><th>测至</th></tr></thead>
+        <tbody id="repRows"></tbody>
+      </table>
+      <p class="muted">表中时间为分和秒。各次训练使用相同参数和开发集。“持续”取连续达标的第一份存档，“确认”取该组的最后一份。横线表示截至末次评测仍未达到。</p>
+    </details>
+    <details id="oldSeeds" hidden>
+      <summary>换一份原版 15,000 轮权重，多久能超过？</summary>
+      <p id="stockHeadline"></p>
+      <table>
+        <thead><tr><th>原版种子</th><th>原版用时</th><th>跟踪分</th><th>奖励/秒</th><th>新版超越</th></tr></thead>
+        <tbody id="stockRows"></tbody>
+      </table>
+      <p class="muted" id="stockNote"></p>
+    </details>
+    <details id="ablation" hidden>
+      <summary>世界模型训练带来了多少收益？</summary>
+      <table>
+        <thead><tr><th>开发集对照</th><th>跳过</th><th>保留</th></tr></thead>
+        <tbody id="abRows"></tbody>
+      </table>
+      <p class="muted" id="abNote"></p>
+      <div id="controlsBySeed" hidden>
+        <table>
+          <thead><tr><th>种子</th><th>跳过</th><th>保留</th><th>跟踪分差</th><th>奖励差</th></tr></thead>
+          <tbody id="controlRows"></tbody>
+        </table>
+        <p class="muted" id="controlNote"></p>
+      </div>
+    </details>
+  </article>
+  <article>
+    <div class="line"><h2>独立复测</h2><span class="muted" id="sample"></span></div>
+    <nav id="models" aria-label="选择对比权重"></nav>
+    <nav id="tasks" aria-label="复测场景"></nav>
+    <div class="muted" id="conditions"></div>
+    <table>
+      <thead><tr><th>指标</th><th>MoE-CTS</th><th id="modelName">新版最佳</th><th>差值</th><th class="interval">配对 95% 区间</th></tr></thead>
+      <tbody id="details"></tbody>
+    </table>
+    <details id="additional" hidden>
+      <summary>查看跟踪误差、机身稳定性和电机负荷</summary>
+      <table>
+        <thead><tr><th>指标</th><th>MoE-CTS</th><th id="motionName">新版最佳</th><th>差值</th><th class="interval">配对 95% 区间</th></tr></thead>
+        <tbody id="motion"></tbody>
+      </table>
+      <p class="muted">有效时长指首次失败前的时间，其他各项仅统计这段时间。误差为平均绝对值。晃动角速度取横滚与俯仰角速度的合量，竖向速度沿机身 Z 轴，两项均取均方根。力矩取每步最后一个物理子步，动作变化取相邻控制步之差，均按六个关节计算均方根。低位指机身高度低于 8 cm。</p>
+    </details>
+    <details id="terrains" hidden>
+      <summary>按地形比较跟踪、奖励和通过情况</summary>
+      <nav id="surfaceMetric" aria-label="选择分地形指标"></nav>
+      <table>
+        <thead><tr><th>初始地形</th><th>MoE-CTS</th><th id="terrainName">新版最佳</th><th>差值</th><th class="interval">配对 95% 区间</th></tr></thead>
+        <tbody id="surfaces"></tbody>
+      </table>
+      <p class="muted" id="surfaceNote"></p>
+    </details>
+    <p class="muted">差值为新版减原版。成功率和时间占比的差值按百分点计算。区间按地形分层、按地块成组重采样，表示这两份权重在测试条件下的差异。</p>
+  </article>
+</section>
+<a id="paths" hidden><img id="history" alt="原版与新版在同一开发集上的学习曲线和校正阶段的放大图"></a>
+<footer>
+  <p>两种策略都使用五帧本体观测，在相同随机参数、地形和指令下运行。视频展示各场景中最接近双方中位成绩且没有重置的一对样本。统计包含全部试验，失败后剩余时段计零。</p>
+  <p>跟踪分为车速、偏航角速度、车身高度三个指数分的平均值。三项误差同时不超过 0.25 m/s、0.35 rad/s 和 3 cm 时记为达标。仅供仿真比较。</p>
+</footer>
+</main>
+<script id="results" type="application/json">%%TRIALS%%</script>
+<script>
+"use strict";
+const id = key => document.getElementById(key);
+const d = JSON.parse(id("results").textContent);
+id("machine").textContent=["Isaac Gym",d.hardware,"100 Hz 控制"].filter(Boolean).join("　/　");
+const num = value => value.toLocaleString("zh-CN");
+const clock = value => Math.floor(Math.round(value)/60)+" 分 "+String(Math.round(value)%60).padStart(2,"0")+" 秒";
+const text = (key,label) => id(key).textContent=label;
+const setActive = (name,index) => Array.from(id(name).querySelectorAll("button")).forEach((b,i)=>b.setAttribute("aria-pressed",String(i===index)));
+function button(name,label,action) {
+    const b=document.createElement("button"); b.textContent=label; b.type="button";
+    b.addEventListener("click",action); id(name).appendChild(b);
+}
+const clip=id("clip");
+if(d.paths) {
+    id("paths").href=d.paths;
+    id("history").src=d.paths;
+    id("paths").hidden=false;
+}
+if(d.poster)clip.poster=d.poster;
+clip.src=d.video;
+let recording=d.scenes;
+const scenes=["平地","缓坡","粗糙坡面","下台阶","上台阶","总结"], starts=[0,9,14.6,20.2,25.8,31.4];
+scenes.forEach((title,i)=>button("scenes",title,()=>{clip.currentTime=starts[i]+0.001; clip.play().catch(()=>{});}));
+let chapter=-1;
+function labelScene() {
+    const i=starts.filter(x=>x<=clip.currentTime+0.0001).length-1;
+    if(chapter===i) return;
+    chapter=i;
+    setActive("scenes",i);
+    if(!recording) return;
+    const pair=xs=>xs.map(v=>v.toFixed(3)).join(" / ");
+    const scene=recording[i];
+    const level=i&&scene?.level!==undefined?"难度 "+scene.level+"　":"";
+    text("sceneNote",scene?level+"左为原版，右为新版。片中跟踪分 "+pair(scene.scores)+"　·　"+scene.n+" 组配对的中位数 "+pair(scene.medians)
+         :"片尾汇总固定指令的独立复测结果。录像样本不参与选模。");
+}
+clip.addEventListener("timeupdate",labelScene);
+labelScene();
+if(d.scenes?.[0]?.traces) {
+    const box=id("telemetry"), plot=id("trace"), slider=id("frame");
+    const channels=["车速","偏航角速度","高度","倾角","累计跟踪分"];
+    const units=["m/s","rad/s","cm","°",""];
+    const fmt=v=>v.toFixed(metric===4?3:2);
+    const colors=["var(--soft)","var(--old)","var(--accent)"];
+    let metric=0, current=0, tick=3, selected=-1, cursor, dots, x, y;
+    let zoomed=false, offset=0, length=0;
+    box.hidden=false;
+    const element=(tag,attrs,content="")=>{
+        const node=document.createElementNS("http://www.w3.org/2000/svg",tag);
+        for(const [k,v] of Object.entries(attrs)) node.setAttribute(k,v);
+        if(content)node.textContent=content;
+        plot.appendChild(node);
+        return node;
+    };
+    function paint() {
+        if(!box.open)return;
+        const w=Math.max(236,plot.clientWidth), h=158, left=42, right=w-9;
+        const series=recording[current].traces[metric], n=series[0].length;
+        length=zoomed?200:n;
+        offset=zoomed?Math.max(0,Math.min(n-200,tick-99)):0;
+        const visible=series.map(line=>line.slice(offset,offset+length)), all=visible.flat();
+        let low=Math.min(...all), high=Math.max(...all);
+        if(high-low<0.01) {low-=0.1;high+=0.1;}
+        const margin=(high-low)*0.07;
+        low-=margin;high+=margin;
+        x=i=>left+(right-left)*(i+1-offset)/length;
+        y=v=>11+118*(high-v)/(high-low);
+        plot.setAttribute("viewBox","0 0 "+w+" "+h);
+        plot.replaceChildren();
+        const style={fill:"var(--soft)","font-size":12};
+        for(let j=0;j<=4;j++){
+            const v=low+(high-low)*j/4;
+            element("line",{x1:left,x2:right,y1:y(v),y2:y(v),stroke:"var(--edge)"});
+            element("text",{...style,x:left-6,y:y(v)+4,"text-anchor":"end"},v.toFixed(high-low>8?1:2));
+        }
+        const divisions=w>530?6:3;
+        for(let j=0;j<=divisions;j++){
+            const s=(offset+j*length/divisions)/100;
+            element("text",{...style,x:x(Math.round(s*100)-1),y:h-8,"text-anchor":j===divisions?"end":"middle"},s.toFixed(1)+"s");
+        }
+        const palette=colors.slice(3-series.length);
+        for(const [i,line] of visible.entries()) {
+            const goal=i===0&&series.length===3;
+            const points=line.map((v,k)=>x(k+offset).toFixed(1)+","+y(v).toFixed(1)).join(" ");
+            element("polyline",{fill:"none",points,stroke:palette[i],"stroke-opacity":0.88,"stroke-width":goal?1.2:1.6,"stroke-dasharray":goal?"5 4":"none"});
+        }
+        cursor=element("line",{y1:4,y2:134,stroke:"var(--ink)","stroke-width":1});
+        dots=palette.map(fill=>element("circle",{r:3.8,fill,stroke:"#fff","stroke-width":1.2}));
+        slider.max=n/4-1;
+        setActive("channels",metric);
+        updateReading();
+    }
+    function updateReading() {
+        const curves=recording[current].traces[metric];
+        const values=curves.map(r=>r[tick]);
+        cursor.setAttribute("x1",x(tick));
+        cursor.setAttribute("x2",x(tick));
+        dots.forEach((p,i)=>{p.setAttribute("cx",x(tick));p.setAttribute("cy",y(values[i]));});
+        slider.value=(tick-3)/4;
+        text("tickInfo",scenes[current]+"  "+((tick+1)/100).toFixed(2)+" s　"+units[metric]);
+        id("targetValue").hidden=values.length<3;
+        text("targetValue","指令 "+fmt(values[0]));
+        text("leftValue","原版 "+fmt(values[values.length-2]));
+        text("rightValue","新版 "+fmt(values[values.length-1]));
+    }
+    function sync(time) {
+        if(!box.open)return;
+        const scene=Math.min(recording.length-1, Math.max(0,starts.filter(t=>t<=time+0.00001).length-1));
+        const frame=Math.floor((time-starts[scene])*25+0.0005);
+        tick=Math.min(recording[scene].length-1,3+4*Math.max(0,frame));
+        current=scene;
+        if(selected!==scene||tick<offset||tick>=offset+length) {selected=scene;paint();}
+        else updateReading();
+    }
+    function go(f) {
+        clip.pause();
+        const t=starts[current]+Math.max(0,Math.min(Number(slider.max),f))/25+.001;
+        clip.currentTime=t;
+        sync(t);
+    }
+    box.addEventListener("toggle",()=>{selected=-1;sync(clip.currentTime);});
+    const programs=[["常规录像", d.video, d.scenes, "最佳模型 · 变速转向与四种地形"]];
+    if(d.stress_video&&d.stress_scenes)
+        programs.push(["高速与陡坡", d.stress_video, d.stress_scenes, "最佳模型 · 1.5 m/s 进场，难度 9 坡面"]);
+    if(d.early_video&&d.early_scenes)
+        programs.push(["首次达标", d.early_video, d.early_scenes, "独立复测 · 训练 "+clock(d.confirmation.first.training_seconds)]);
+    if(programs.length>1) {
+        const note=document.createElement("span");
+        note.className="muted";
+        programs.forEach(([label,source,next,hint],i)=>button("programs",label,()=>{
+            if(recording===next)return;
+            const t=clip.currentTime;
+            const wasPlaying=!clip.paused;
+            const rate=clip.playbackRate;
+            clip.pause();
+            recording=next;
+            selected=chapter=-1;
+            note.textContent=hint;
+            setActive("programs",i);
+            const which=next===d.early_scenes?d.confirmation.first:d.best;
+            videoTiming(which,next===d.early_scenes);
+            const model=choices.findIndex(([, ,r])=>r.checkpoint===which.checkpoint);
+            if(model>=0) {
+                selectedKey=choices[model][0];
+                setActive("models",model);
+                showPanel(taskIndex);
+            }
+            clip.poster=i?"":d.poster||"";
+            clip.onloadedmetadata=()=>{
+                clip.currentTime=Math.min(t,clip.duration);
+                clip.playbackRate=rate;
+                labelScene();
+                sync(clip.currentTime);
+                if(wasPlaying)clip.play().catch(()=>{});
+            };
+            clip.src=source;
+        }));
+        note.textContent=programs[0][3];
+        id("programs").appendChild(note);
+        setActive("programs",0);
+    }
+    channels.forEach((name,i)=>button("channels",name,()=>{metric=i;paint();}));
+    const rates=[.25,.5,1];
+    rates.forEach(speed=>button("rates",speed+"×",()=>{clip.playbackRate=speed;}));
+    setActive("rates",2);
+    clip.addEventListener("ratechange",()=>setActive("rates",rates.indexOf(clip.playbackRate)));
+    clip.addEventListener("play",()=>text("playPause","暂停"));
+    clip.addEventListener("pause",()=>text("playPause","播放"));
+    id("playPause").onclick=()=>clip.paused?clip.play().catch(()=>{}):clip.pause();
+    id("back").onclick=()=>go(Number(slider.value)-1);
+    id("next").onclick=()=>go(Number(slider.value)+1);
+    slider.oninput=()=>go(Number(slider.value));
+    id("scope").onclick=()=>{
+        zoomed=!zoomed;
+        text("scope",zoomed?"查看全段":"放大到 2 秒");
+        id("scope").setAttribute("aria-pressed",String(zoomed));
+        paint();
+    };
+    plot.onclick=e=>{
+        const part=Math.min(1,Math.max(0,(e.clientX-plot.getBoundingClientRect().left-42)/(plot.clientWidth-51)));
+        go(offset/4+Math.max(0,Math.round(part*length/4)-1));
+    };
+    window.addEventListener("resize",paint);
+    clip.addEventListener("seeked",()=>sync(clip.currentTime));
+    if(clip.requestVideoFrameCallback) {
+        const step=(_,meta)=>{if(!clip.seeking)sync(meta.mediaTime);clip.requestVideoFrameCallback(step);};
+        clip.requestVideoFrameCallback(step);
+    } else clip.addEventListener("timeupdate",()=>sync(clip.currentTime));
+}
+const baseline="MoE-CTS "+num(d.baseline.iteration)+" 轮";
+text("oldName",baseline);text("oldTime",clock(d.original));text("legend",baseline);
+const hybrid=d.best.phase==="refine"||d.curve.some(r=>r.phase==="refine");
+const mainCurve=d.confirmation||d;
+text("label",d.confirmation?"独立复测　·　首次持续超过原版":"两项指标首次持续超过原版");
+text("when",mainCurve.first?clock(mainCurve.first.training_seconds):"尚未持续超过");
+text("multiple",mainCurve.first?"用时为原版的 "+(mainCurve.first.training_seconds/d.original*100).toFixed(2)+"%":"");
+const breakdown=r=>r?.refine_seconds?"世界模型阶段 "+clock(r.world_seconds)+"，PhysX 校正 "+clock(r.refine_seconds)+"。":"";
+function videoTiming(point,early) {
+    text("newName","MimicNow · "+(early?"首次持续达标":"录像最佳"));
+    text("newTime",clock(point.training_seconds));
+    const parts=breakdown(point);
+    text("criteria","跟踪分和每秒奖励同时超过原版，连续 "+d.streak+" 份存档达标，取其中第一份的时间。计时包含初始化和起步校准"+(hybrid?"，也计入后续配对 PPO 校正":"")+"，精度受存档间隔限制。"+(parts?"片中新模型的训练用时分为"+parts:""));
+}
+videoTiming(d.best,false);
+const inputs={
+    "固定指令":"每回合 5 秒，覆盖静止、前进、倒车、转向和弯道。",
+    "定时切换":"每回合 10 秒，每 2 秒按固定顺序切换指令。",
+    "随机切换":"每回合 10 秒，每 2 秒独立重采样车速、偏航和高度。",
+    "越障":"从地块边缘向中心行驶，记录全程未倒且前进过 2 米的比例。",
+    "长回合":"每回合 20 秒，每 5 秒重采样指令。",
+    "冷启动":"使用四帧接触前观测与一帧接触后观测起步，保持指令 5 秒。",
+    "独立接地":"从同一接地前状态开始，各自求解首次轮地接触，保持指令 5 秒。"
+};
+const fields=[["score","跟踪分"],["reward_per_s","每秒奖励"],["success","成功率",true],["on_target_fraction","达标时间占比",true],["reached_2m_upright","前进达 2 米",true],["speed_score","车速分"],["yaw_score","偏航分"],["height_score","高度分"]];
+const motionFields=[["alive_fraction","有效时长占比",true],["speed_mae_alive","车速差 m/s"],["yaw_mae_alive","偏航差 rad/s"],["height_mae_alive","高度差 cm",false,100],["torque_rms_alive","力矩 N·m"],["action_delta_rms_alive","动作变化"],["low_fraction_alive","低位占比",true]];
+motionFields.push(["mean_tilt_deg_alive","平均倾角 °"],["roll_pitch_rate_rms_alive","晃动角速度 rad/s"],["vertical_speed_rms_alive","竖向速度 m/s"]);
+let taskIndex=0, selectedKey="new", surfaceMetric="score";
+function showPanel(i) {
+    taskIndex=i;
+    const p=d.panels[i];
+    const changed=p[selectedKey]||p.new;
+    text("modelName",changed===p.new?"新版最佳":selectedKey==="moviefirst"?"最佳组早期":selectedKey==="confirmed"?"复测达标":"首次达标");
+    text("sample",p.seeds+" 个种子　·　"+num(p.count)+" 组配对试验");
+    text("conditions",inputs[p.title]);setActive("tasks",i);
+    text("motionName",id("modelName").textContent);
+    function renderRows(target,columns,lower,left=p.old,right=changed) {
+      for (const [k,label,pct,scale=1] of columns) {
+        const b=left[k], v=right[k]; if (!b||!v) continue;
+        const measure=x=>pct?(x*100).toFixed(2)+"%":(x*scale).toFixed(lower||k==="reward_per_s"?3:4);
+        const delta=x=>(x>0?"+":"")+(pct?x*100:x*scale).toFixed(pct?2:3);
+        const row=document.createElement("tr");
+        const sign=lower && k!=="alive_fraction"?-1:1;
+        const cells=[label,measure(b.mean),measure(v.mean),delta(v.difference),v.paired_95.map(delta).join(" 至 ")];
+        cells.forEach((val,j)=>{const td=document.createElement("td");td.textContent=val;
+        if(j===4)td.className="interval"; if(j===3)td.className=v.difference*sign>=0?"pos":"neg"; row.appendChild(td);});
+        target.appendChild(row);
+      }
+    }
+    for (const name of ["details","motion","surfaces"]) id(name).replaceChildren();
+    renderRows(id("details"),fields,false);
+    renderRows(id("motion"),motionFields,true);
+    id("additional").hidden=!id("motion").childElementCount;
+    text("terrainName",id("modelName").textContent);
+    const surfaces={flat:"平地",smooth_slope:"缓坡",rough_slope:"粗糙坡",stairs_down:"下台阶",stairs_up:"上台阶"};
+    const groups=Object.entries(surfaces).filter(([k])=>p.old.terrain?.[k]&&changed.terrain?.[k]);
+    const options=fields.filter(([key])=>groups.length&&groups.every(([k])=>p.old.terrain[k][key]&&changed.terrain[k][key]));
+    id("surfaceMetric").replaceChildren();
+    function showTerrain(j) {
+        const [key,,pct]=options[j];
+        surfaceMetric=key;
+        setActive("surfaceMetric",j);
+        id("surfaces").replaceChildren();
+        for(const [k,label] of groups) {
+            renderRows(id("surfaces"),[[key,label,pct]],false,p.old.terrain[k],changed.terrain[k]);
+        }
+        const n=groups.map(([k])=>p.old.terrain[k].paired_trials);
+        const count=n[0]&&new Set(n).size===1?"，每类 "+num(n[0])+" 组配对试验":"";
+        const note=key==="reached_2m_upright"?"全程未倒且曾沿赛道前进至少 2 米。":key==="success"?"成功要求全程未失败，没有前进距离要求。":"";
+        text("surfaceNote","按起步地块分组"+count+"。"+note+"区间分别估计，各地形不单独用于判定超越时间。");
+    }
+    options.forEach(([,label],j)=>button("surfaceMetric",label,()=>showTerrain(j)));
+    if(options.length)showTerrain(Math.max(0,options.findIndex(([key])=>key===surfaceMetric)));
+    id("terrains").hidden=!id("surfaces").childElementCount;
+}
+const choices=[["new","录像最佳",d.best]];
+if(d.panels.every(p=>p.moviefirst))choices.push(["moviefirst","同次训练首次达标",d.video_curve.first]);
+if(d.panels.every(p=>p.confirmed))choices.push(["confirmed","独立复测达标",d.confirmation.first]);
+if(d.panels.every(p=>p.early))choices.push(["early","开发集达标",d.first]);
+if(choices.length>1) {
+    choices.forEach(([key,title,item],i)=>button("models",title+"　"+clock(item.training_seconds),()=>{
+        selectedKey=key; setActive("models",i); showPanel(taskIndex);
+    }));
+    setActive("models",0);
+}
+d.panels.forEach((p,i)=>button("tasks",p.title,()=>showPanel(i)));
+showPanel(0);
+const slider=id("cursor"), chart=id("chart");
+const curves=[["开发集",d]];
+if(d.confirmation)curves.push(["独立复测",d.confirmation]);
+if(d.world)curves.push(["不做 PPO",d.world]);
+if(d.video_curve)curves.push(["录像模型",d.video_curve]);
+const zoom=id("zoom");
+let metric="score",series,points,current,start,refineIndex;
+const stamp=r=>r?clock(r.training_seconds):"未达到";
+function describe(index) {
+    series=curves[index][1];
+    points=series.curve;
+    current=series.first?points.findIndex(r=>r.checkpoint===series.first.checkpoint):points.length-1;
+    start=0;
+    slider.min=0;
+    slider.max=points.length-1;
+    refineIndex=points.findIndex(r=>r.phase==="refine");
+    zoom.hidden=!(refineIndex>1&&refineIndex<points.length-1);
+    zoom.setAttribute("aria-pressed","false");
+    zoom.textContent="放大校正阶段";
+    setActive("curves",index);
+    id("showVideoPoint").hidden=series!==d.video_curve;
+    let group=curves[index][0];
+    if(series===d.world)group="开发集。单独从零训练，保留世界模型和起步校准，关闭配对 PPO。";
+    if(series===d.video_curve)group="独立复测。此处显示录像最佳权重所属训练的全部存档，录像权重用时 "+clock(d.best.training_seconds)+"。";
+    text("devCount",num(series.dev_count)+" 组配对试验　·　固定指令"+group);
+    text("single",stamp(series.first_mean));text("sustained",stamp(series.first));text("interval",stamp(series.first_interval));
+    text("simultaneous",stamp(series.first_simultaneous));
+    const hit=points.findIndex(r=>r.checkpoint===series.first?.checkpoint);
+    const range=hit>0?"首次持续超过前一份存档用时 "+clock(points[hit-1].training_seconds)+"。":"";
+    text("resolution",range+"持续超过要求连续 "+series.streak+" 份存档达标。逐项 95% 区间针对单份存档的单个指标。95% 置信带同时覆盖整条曲线的两项差值，按配对地块重采样估计。");
+}
+if(curves.length>1)curves.forEach(([title],i)=>button("curves",title,()=>{describe(i);draw();}));
+describe(d.confirmation?1:0);
+const minuteStamp=t=>t==null?"—":Math.floor(Math.round(t)/60)+":"+String(Math.round(t)%60).padStart(2,"0");
+if(d.repeats) {
+    const runs=d.repeats.runs;
+    const median=d.repeats.median==null?"":"，中位用时 "+clock(d.repeats.median);
+    text("repHeadline",d.repeats.crossed+" / "+runs.length+" 次从零训练持续达标"+median);
+    for(const r of runs) {
+        const tr=document.createElement("tr");
+        for(const v of [r.seed,...[r.first_mean,r.first_sustained,r.confirmed,r.through].map(minuteStamp)]) {
+            const td=document.createElement("td");
+            td.textContent=v;
+            tr.appendChild(td);
+        }
+        id("repRows").appendChild(tr);
+    }
+    id("trainingSeeds").hidden=false;
+}
+if(d.originals) {
+    const pool=d.originals;
+    const hit=pool.joint;
+    text("stockHeadline",hit?"从 "+clock(hit.saved)+" 的存档开始，连续 "+pool.consecutive+" 份都超过三组原版。到 "+clock(hit.confirmed)+" 可确认。":"尚无连续 "+pool.consecutive+" 份存档同时超过三组原版。");
+    for(const r of pool.runs) {
+        const tr=document.createElement("tr");
+        for(const v of [r.seed,minuteStamp(r.elapsed),r.score.toFixed(4),r.reward.toFixed(4),minuteStamp(r.saved)]) {
+            const td=document.createElement("td");
+            td.textContent=v;
+            tr.appendChild(td);
+        }
+        id("stockRows").appendChild(tr);
+    }
+    text("stockNote","另取 "+num(pool.count)+" 组固定指令配对，使用同一条新版训练曲线。中间两列为各原版的平均成绩。末列为持续超过该行两项成绩的首个存档，横线表示未达到。时间为分和秒。原版训练中位用时 "+clock(pool.median)+"。");
+    id("oldSeeds").hidden=false;
+}
+if(d.ablation) {
+    const [full,control]=d.ablation;
+    const rows=[
+        ["校正前跟踪分",r=>r.before[0].toFixed(4)],["校正前每秒奖励",r=>r.before[1].toFixed(4)],
+        ["持续超过用时",r=>r.crossed==null?"未达标":clock(r.crossed)],
+        ["末次跟踪分",r=>r.end[0].toFixed(4)],["末次每秒奖励",r=>r.end[1].toFixed(4)],
+        ["测至",r=>clock(r.end[2])]
+    ];
+    for(const [title,show] of rows) {
+        const tr=document.createElement("tr");
+        for(const val of [title,show(control),show(full)]) {
+            const td=document.createElement("td");
+            td.textContent=val;
+            tr.appendChild(td);
+        }
+        id("abRows").appendChild(tr);
+    }
+    text("abNote","上表取主训练种子。跳过世界模型策略更新与稳态指令修正的对照组仍有几何前馈和起步校准。两组均从零开始，最后都做了 "+num(full.updates)+" 轮配对物理校正。用时包括所有阶段。");
+    if(d.controls?.length) {
+        const delta=x=>(x>0?"+":"")+x.toFixed(4);
+        for(const r of d.controls) {
+            const tr=document.createElement("tr");
+            for(const v of [r.seed,minuteStamp(r.skipped),minuteStamp(r.full),delta(r.score_delta),delta(r.reward_delta)]) {
+                const td=document.createElement("td");
+                td.textContent=v;
+                tr.appendChild(td);
+            }
+            id("controlRows").appendChild(tr);
+        }
+        const hits=key=>d.controls.filter(r=>r[key]!=null).length;
+        text("controlNote","共 "+d.controls.length+" 对训练。跳过时有 "+hits("skipped")+" 次持续达标，保留时有 "+hits("full")+" 次。表中时间为持续达标的分钟和秒，横线表示未达到。最后两列用末次成绩计算，取保留减跳过，每秒奖励也按此计算。");
+        id("controlsBySeed").hidden=false;
+    }
+    id("ablation").hidden=false;
+}
+zoom.addEventListener("click",()=>{
+    start=start?0:refineIndex-1;
+    zoom.setAttribute("aria-pressed",String(Boolean(start)));
+    zoom.textContent=start?"查看全程":"放大校正阶段";
+    slider.min=start;current=Math.max(current,start);draw();
+});
+const ns="http://www.w3.org/2000/svg";
+function svg(tag,attrs,label) {
+    const element=document.createElementNS(ns,tag);
+    Object.entries(attrs).forEach(([key,value])=>element.setAttribute(key,String(value)));
+    if(label!==undefined)element.textContent=label;
+    chart.appendChild(element);
+}
+const stroke="#087564",muted="#596a79",gold="#985104";
+function draw() {
+    const width=Math.max(285,chart.getBoundingClientRect().width),height=202,x0=56,x1=width-10,y0=14,y1=height-35;
+    chart.setAttribute("viewBox","0 0 "+width+" "+height);chart.replaceChildren();
+    const visible=points.slice(start), b=series.baseline[metric].mean, all=[b,...visible.map(r=>r[metric].mean)];
+    let lo=Math.min(...all),hi=Math.max(...all),gap=Math.max((hi-lo)*.1,.001);
+    lo-=gap;hi+=gap;
+    const from=start?points[start].training_seconds:0;
+    const duration=points[points.length-1].training_seconds-from;
+    const x=t=>x0+(t-from)/duration*(x1-x0), y=v=>y1-(v-lo)/(hi-lo)*(y1-y0);
+    const label=(left,top,word,anchor)=>svg("text",{x:left,y:top,fill:muted,"text-anchor":anchor,"font-size":12},word);
+    for(let j=0;j<5;j++){
+        const v=lo+(hi-lo)*j/4, t=from+duration*j/4;
+        svg("line",{x1:x0,x2:x1,y1:y(v),y2:y(v),stroke:"#e4e9ec"});
+        label(x0-10,y(v)+4,v.toFixed(3),"end");
+        label(x(t),y1+24,(t/60).toFixed(1)+(j===4?" 分钟":""),j===4?"end":"middle");
+    }
+    svg("line",{x1:x0,x2:x1,y1:y(b),y2:y(b),stroke:gold,"stroke-dasharray":"6 5","stroke-width":2});
+    svg("polyline",{points:visible.map(r=>x(r.training_seconds)+","+y(r[metric].mean)).join(" "),fill:"none",stroke,"stroke-linejoin":"round","stroke-width":2.6});
+    visible.forEach(r=>svg("circle",{cx:x(r.training_seconds),cy:y(r[metric].mean),r:2.35,fill:stroke}));
+    const row=points[current], xx=x(row.training_seconds);
+    svg("line",{x1:xx,x2:xx,y1:y0,y2:y1,stroke:"#273b4d","stroke-width":1.1});
+    svg("circle",{cx:xx,cy:y(row[metric].mean),r:6,fill:stroke,stroke:"#fff","stroke-width":2});
+    text("point",clock(row.training_seconds)+"　·　"+(row.phase==="refine"?"校正 "+num(row.refine_iteration)+" 轮":"第 "+num(row.iteration)+" 轮"));
+    text("score",row.score.mean.toFixed(4));text("reward",row.reward_per_s.mean.toFixed(3));
+    text("success",(row.success.mean*100).toFixed(2)+"%");
+    const band=row[metric].simultaneous_95;
+    const unit=metric==="score"?"跟踪分":"每秒奖励";
+    const quality=band?unit+"相对原版的差值为 "+row[metric].difference.toFixed(4)+"，全曲线置信带为 "+band.map(x=>x.toFixed(4)).join(" 至 ")+"。":"";
+    text("hint",(row.beats_mean?"该存档两项均高于原版。":"该存档两项尚未同时高于原版。")+breakdown(row)+quality+"拖动滑块查看各存档。");
+    slider.value=current;
+    slider.setAttribute("aria-valuetext",id("point").textContent);
+}
+slider.addEventListener("input",()=>{current=Number(slider.value);draw();});
+id("showVideoPoint").addEventListener("click",()=>{
+    if(series!==d.video_curve)return;
+    if(start>series.selected)zoom.click();
+    current=series.selected;draw();
+});
+chart.addEventListener("click",event=>{
+    const r=chart.getBoundingClientRect(),from=start?points[start].training_seconds:0;
+    const t=from+(event.clientX-r.left-56)/(r.width-66)*(points[points.length-1].training_seconds-from);
+    current=points.reduce((idx,row,j)=>j>=start&&Math.abs(row.training_seconds-t)<Math.abs(points[idx].training_seconds-t)?j:idx,start);
+    draw();
+});
+[["score","跟踪分"],["reward_per_s","每秒奖励"]].forEach(([key,title],i)=>button("metrics",title,()=>{metric=key;setActive("metrics",i);draw();}));
+setActive("metrics",0);draw();
+window.addEventListener("resize",draw);
+</script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# Python 3.8, Linux x86_64. Install NVIDIA Isaac Gym Preview 4 separately.
+torch==2.4.1
+numpy==1.23.5
+scipy==1.10.1
+ninja==1.13.2
+PyYAML==6.0.3
+Pillow==10.4.0
+imageio==2.35.1
+GitPython==3.2.1
+matplotlib==3.7.5
+tensorboard==2.14.0
+onnx==1.17.0
+onnxruntime==1.19.2
+pytest==8.3.5

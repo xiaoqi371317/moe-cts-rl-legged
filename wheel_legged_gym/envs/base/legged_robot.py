@@ -392,9 +392,13 @@ class LeggedRobot(BaseTask):
 
         # add noise if needed
         if self.add_noise:
-            self.obs_buf += (
-                2 * torch.rand_like(self.obs_buf) - 1
-            ) * self.noise_scale_vec
+            # A paired evaluation may supply a dedicated sensor stream. Other
+            # robots resetting must not change a surviving robot's noise.
+            rng = getattr(self, "observation_noise_generator", None)
+            noise = torch.rand_like(self.obs_buf) if rng is None else torch.rand(
+                self.obs_buf.shape, dtype=self.obs_buf.dtype, device=self.obs_buf.device, generator=rng
+            )
+            self.obs_buf += (2 * noise - 1) * self.noise_scale_vec
 
         update_idx = (
             (self.envs_steps_buf / self.cfg.control.decimation)
@@ -554,7 +558,8 @@ class LeggedRobot(BaseTask):
             for key, val in self.cfg.asset.dof_armature.items():
                 if key in name:
                     props["armature"][i] = val
-                    print(props["armature"][i])
+                    if not getattr(self.cfg, "quiet_armature", False):
+                        print(props["armature"][i])
                     break
 
         return props
@@ -1339,12 +1344,28 @@ class LeggedRobot(BaseTask):
         tm_params.static_friction = self.cfg.terrain.static_friction
         tm_params.dynamic_friction = self.cfg.terrain.dynamic_friction
         tm_params.restitution = self.cfg.terrain.restitution
-        self.gym.add_triangle_mesh(
-            self.sim,
-            self.terrain.vertices.flatten(order="C"),
-            self.terrain.triangles.flatten(order="C"),
-            tm_params,
-        )
+        if self.device == "cpu" and tm_params.nb_triangles > 4_000_000:
+            # Preview 4 CPU PhysX drops contacts across a whole quadrant of
+            # our 5.45M-triangle map when cooked as one shape. Split along
+            # complete grid rows. Only vertices overlap, never triangles.
+            rows, cols = self.terrain.tot_rows, self.terrain.tot_cols
+            per_row = 2 * (cols - 1)
+            pieces = (tm_params.nb_triangles + 3_999_999) // 4_000_000
+            stride = (rows - 2 + pieces) // pieces
+            for lo in range(0, rows - 1, stride):
+                hi = min(lo + stride, rows - 1)
+                vertices = self.terrain.vertices[lo * cols:(hi + 1) * cols]
+                triangles = self.terrain.triangles[lo * per_row:hi * per_row] - lo * cols
+                tm_params.nb_vertices = len(vertices)
+                tm_params.nb_triangles = len(triangles)
+                self.gym.add_triangle_mesh(self.sim, vertices.flatten(), triangles.flatten(), tm_params)
+        else:
+            self.gym.add_triangle_mesh(
+                self.sim,
+                self.terrain.vertices.flatten(order="C"),
+                self.terrain.triangles.flatten(order="C"),
+                tm_params,
+            )
         self.height_samples = (
             torch.tensor(self.terrain.heightsamples)
             .view(self.terrain.tot_rows, self.terrain.tot_cols)

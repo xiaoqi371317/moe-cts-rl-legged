@@ -148,6 +148,17 @@ mujoco/python_tools/*tuixiong*.py
 **/logs/**/model_*.pt
 **/logs/**/checkpoint_*.pt
 
+# MimicNow 每次保存的策略和续训状态。交付用的模型保存在 results/。
+**/logs/mimicnow/**/*.pt
+**/logs/mimicnow/**/*.npz
+**/logs/mimicnow/**/*.part
+/results/
+/mujoco_test/meshes/
+/mujoco_test/robot.xml
+/mujoco_test/weights/
+/mujoco_test/comparison.*
+/mujoco_test/preview.png
+
 **/logs/**/model_*.pth
 **/logs/**/checkpoint_*.pth
 
